@@ -163,6 +163,47 @@ describe("expenses", () => {
     assert.deepEqual(Object.keys(r.body.errors).sort(), ["amount", "category", "date", "paymentMethod"]);
   });
 
+  it("returns expenses grouped by UTC day for a valid month", async () => {
+    const token = await login("m@example.com", "password123");
+    const first = await call("POST", "/expenses", {
+      token,
+      body: { ...payload, date: "2025-01-20T09:00:00.000Z" },
+    });
+    const second = await call("POST", "/expenses", {
+      token,
+      body: { ...payload, amount: 100, date: "2025-01-20T12:00:00.000Z" },
+    });
+    const nextMonth = await call("POST", "/expenses", {
+      token,
+      body: { ...payload, date: "2025-02-01T00:00:00.000Z" },
+    });
+
+    const report = await call("GET", "/expenses/daily?month=2025-01", { token });
+    assert.equal(report.status, 200);
+    assert.equal(report.body.data.length, 1);
+    assert.equal(report.body.data[0].date, "2025-01-20");
+    assert.equal(report.body.data[0].total, 350);
+    assert.equal(report.body.data[0].count, 2);
+    assert.deepEqual(
+      report.body.data[0].expenses.map(({ description }) => description),
+      ["Coffee", "Coffee"],
+    );
+
+    const otherUser = await login("o@example.com", "password123");
+    assert.deepEqual(
+      (await call("GET", "/expenses/daily?month=2025-01", { token: otherUser })).body.data,
+      [],
+    );
+    assert.equal((await call("GET", "/expenses/daily?month=2025-13", { token })).status, 422);
+    assert.equal((await call("GET", "/expenses/daily", { token })).status, 422);
+
+    await Promise.all(
+      [first, second, nextMonth].map(({ body }) =>
+        call("DELETE", `/expenses/${body.data.id}`, { token }),
+      ),
+    );
+  });
+
   it("returns 404 for malformed ids", async () => {
     const token = await login("m@example.com", "password123");
     assert.equal((await call("PUT", "/expenses/not-an-id", { token, body: payload })).status, 404);
